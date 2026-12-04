@@ -1,42 +1,47 @@
 #!/usr/bin/env python3
 """
-HITECK PAID SRC — SQLite Lookup API
-Usage: python api.py
+HITECK PAID SRC — SQLite Lookup API (Railway Edition)
+Usage: python api.py  |  uvicorn api:app --host 0.0.0.0 --port $PORT
 """
-import os, sys, time, struct, re, threading, logging, subprocess, socket
+import os, sys, time, struct, re, threading, logging
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-# ---------- configuration ----------
-HF_S3_ENDPOINT = "https://shahidxyz1.s3.hf.co"
-HF_BUCKET_NAME = "HITECK-ROOTXAKSHIT-PAID-T77xyz"
-HF_OBJECT_KEY  = ""
+# ---------- configuration (env-driven for Railway) ----------
+HF_S3_ENDPOINT = os.environ.get("HF_S3_ENDPOINT", "https://shahidxyz1.s3.hf.co")
+HF_BUCKET_NAME = os.environ.get("HF_BUCKET_NAME", "HITECK-ROOTXAKSHIT-PAID-T77xyz")
+HF_OBJECT_KEY  = os.environ.get("HF_OBJECT_KEY", "")
 
-AWS_ACCESS_KEY_ID     = "HFAKSXKRAJNT78u3ZRtb0rKPq5truAy"
-AWS_SECRET_ACCESS_KEY = "c61be830bfd01ce32eb5fe01b87bcfd5fea0ac8b0514c5caf4c00d96f11e0a2f"
+AWS_ACCESS_KEY_ID     = os.environ.get("AWS_ACCESS_KEY_ID", "")
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
 
-API_KEY          = "ROOTXAKSHIT-PAID-SRC"
-HOST             = "127.0.0.1"
-PORT             = 8000
-FETCH_WORKERS    = 32
-PAGE_CACHE_LIMIT = 50000
-WARMUP_ON_START  = True
-LOOKUP_DEADLINE  = 240
+API_KEY          = os.environ.get("API_KEY", "ROOTXAKSHIT-PAID-SRC")
+HOST             = os.environ.get("HOST", "0.0.0.0")
+PORT             = int(os.environ.get("PORT", "8000"))
+FETCH_WORKERS    = int(os.environ.get("FETCH_WORKERS", "32"))
+PAGE_CACHE_LIMIT = int(os.environ.get("PAGE_CACHE_LIMIT", "50000"))
+WARMUP_ON_START  = os.environ.get("WARMUP_ON_START", "true").lower() == "true"
+LOOKUP_DEADLINE  = int(os.environ.get("LOOKUP_DEADLINE", "240"))
 
-BRAND      = "HITECK PAID SRC"
-TG_SUPPORT = "https://t.me/hackedanurag"
-TG_CONTACT = "https://t.me/nothing_anu"
+BRAND      = os.environ.get("BRAND", "HITECK PAID SRC")
+TG_SUPPORT = os.environ.get("TG_SUPPORT", "https://t.me/mrmohitmod")
+TG_CONTACT = os.environ.get("TG_CONTACT", "https://t.me/mrmohitmod")
+TG_SUPPORT_NAME = TG_SUPPORT.rstrip("/").split("/")[-1]
+TG_CONTACT_NAME = TG_CONTACT.rstrip("/").split("/")[-1]
 
-# ---------- dependency bootstrap ----------
-def _ensure(pkg):
-    try: __import__(pkg)
+# ---------- dependency bootstrap (kept as no-op safety net) ----------
+def _ensure(pkg, imp=None):
+    try: __import__(imp or pkg)
     except ImportError:
         print(f"[setup] installing {pkg} ...")
+        import subprocess
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", pkg])
 
-_ensure("fastapi"); _ensure("uvicorn"); _ensure("boto3")
+_ensure("fastapi")
+_ensure("uvicorn")
+_ensure("boto3")
 
 import boto3
 from botocore.config import Config
@@ -392,7 +397,7 @@ async def _lifespan(app):
         threading.Thread(target=_warmup, daemon=True).start()
     yield
 
-app = FastAPI(title="HITECK PAID SRC — Lookup API", version="1.3.0", lifespan=_lifespan)
+app = FastAPI(title="HITECK PAID SRC — Lookup API", version="1.4.0", lifespan=_lifespan)
 
 @app.get("/")
 def root():
@@ -616,8 +621,8 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;
 <section class="card">
   <div class="h2">Support &amp; Contact</div>
   <div class="row" style="margin-top:8px">
-    <a class="tg" href="__TG1__" target="_blank" rel="noopener">Support · @hackedanurag</a>
-    <a class="tg alt" href="__TG2__" target="_blank" rel="noopener">Contact · @nothing_anu</a>
+    <a class="tg" href="__TG1__" target="_blank" rel="noopener">Support · @__TG1_NAME__</a>
+    <a class="tg alt" href="__TG2__" target="_blank" rel="noopener">Contact · @__TG2_NAME__</a>
   </div>
 </section>
 
@@ -684,10 +689,13 @@ def dashboard():
         .replace("__OBJECT__", obj)
         .replace("__TG1__", TG_SUPPORT)
         .replace("__TG2__", TG_CONTACT)
+        .replace("__TG1_NAME__", TG_SUPPORT_NAME)
+        .replace("__TG2_NAME__", TG_CONTACT_NAME)
     )
 
-# ---------- port selection ----------
+# ---------- port selection (local-dev fallback only) ----------
 def _pick_port(preferred):
+    import socket
     for p in [preferred] + list(range(preferred + 1, preferred + 20)):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -703,6 +711,17 @@ def _pick_port(preferred):
 # ---------- entry ----------
 if __name__ == "__main__":
     line = "─" * 60
+
+    # Railway sets $PORT — use it directly. Local dev falls back to auto-pick.
+    if os.environ.get("PORT"):
+        chosen_port = int(os.environ["PORT"])
+    else:
+        try:
+            chosen_port = _pick_port(PORT)
+        except RuntimeError as e:
+            print(f"  ERROR: {e}")
+            sys.exit(1)
+
     print(f"\n{line}")
     print(f"  {BRAND}")
     print(f"{line}")
@@ -711,16 +730,8 @@ if __name__ == "__main__":
     print(f"  Object      : {HF_OBJECT_KEY or '(auto)'}")
     print(f"  API key     : {API_KEY or '(disabled)'}")
     print(f"  Workers     : {FETCH_WORKERS}   Cache: {PAGE_CACHE_LIMIT} pages")
+    print(f"  Host / Port : {HOST}:{chosen_port}")
     print(f"{line}")
-
-    try:
-        chosen_port = _pick_port(PORT)
-    except RuntimeError as e:
-        print(f"  ERROR: {e}")
-        sys.exit(1)
-
-    if chosen_port != PORT:
-        print(f"  Note        : port {PORT} is busy, using {chosen_port}")
     print(f"  Dashboard   : http://{HOST}:{chosen_port}/dashboard")
     print(f"  Health      : http://{HOST}:{chosen_port}/health")
     print(f"{line}")
