@@ -3,7 +3,7 @@
 HITECK PAID SRC — SQLite Lookup API (Railway Edition)
 Usage: python api.py  |  uvicorn api:app --host 0.0.0.0 --port $PORT
 """
-import os, sys, time, struct, re, threading, logging
+import os, sys, time, struct, re, threading, logging, socket
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from contextlib import asynccontextmanager
@@ -31,7 +31,7 @@ TG_CONTACT = os.environ.get("TG_CONTACT", "https://t.me/mrmohitmod")
 TG_SUPPORT_NAME = TG_SUPPORT.rstrip("/").split("/")[-1]
 TG_CONTACT_NAME = TG_CONTACT.rstrip("/").split("/")[-1]
 
-# ---------- dependency bootstrap (kept as no-op safety net) ----------
+# ---------- dependency bootstrap (safety net) ----------
 def _ensure(pkg, imp=None):
     try: __import__(imp or pkg)
     except ImportError:
@@ -88,14 +88,19 @@ def get_object_key():
     if OBJECT_KEY: return OBJECT_KEY
     with _KEY_LOCK:
         if OBJECT_KEY: return OBJECT_KEY
+        # 1. Try known default names
         for c in ("users_data.db", "users_data.sqlite", "data.db"):
             try:
                 s3_client().head_object(Bucket=HF_BUCKET_NAME, Key=c)
                 OBJECT_KEY = c
                 logger.info("object resolved: %s", c)
                 return c
-            except Exception:
-                pass
+            except ClientError as e:
+                logger.warning(f"head_object failed for {c}: {e.response['Error']['Code']}")
+            except Exception as e:
+                logger.warning(f"head_object failed for {c}: {e}")
+                
+        # 2. Try listing all objects and finding .db
         try:
             resp = s3_client().list_objects_v2(Bucket=HF_BUCKET_NAME)
             dbs = [o["Key"] for o in resp.get("Contents", [])
@@ -104,9 +109,14 @@ def get_object_key():
                 OBJECT_KEY = dbs[0]
                 logger.info("object resolved via listing: %s", OBJECT_KEY)
                 return OBJECT_KEY
-        except Exception:
-            pass
-        raise HTTPException(503, "no SQLite object found in bucket")
+            else:
+                logger.error("list_objects_v2 succeeded but no .db/.sqlite files found in bucket.")
+        except ClientError as e:
+            logger.error(f"list_objects_v2 failed: {e.response['Error']['Code']} - {e.response['Error']['Message']}")
+        except Exception as e:
+            logger.error(f"list_objects_v2 failed: {e}")
+            
+        raise HTTPException(503, "no SQLite object found in bucket. Check HF_OBJECT_KEY or credentials.")
 
 def require_key(value):
     if not API_KEY: return
@@ -401,13 +411,16 @@ app = FastAPI(title="HITECK PAID SRC — Lookup API", version="1.4.0", lifespan=
 
 @app.get("/")
 def root():
+    try: obj = get_object_key()
+    except Exception: obj = "(not resolved)"
+    
     return {
         "brand": BRAND, "paid_src": True,
         "api_key": API_KEY,
         "support": TG_SUPPORT, "contact": TG_CONTACT,
         "endpoint": HF_S3_ENDPOINT,
         "bucket": HF_BUCKET_NAME,
-        "object": get_object_key(),
+        "object": obj,
         "endpoints": ["/health", "/dashboard", "/db/inspect",
                       "/db/schema-check", "/db/lookup?number=X"],
     }
@@ -695,7 +708,6 @@ def dashboard():
 
 # ---------- port selection (local-dev fallback only) ----------
 def _pick_port(preferred):
-    import socket
     for p in [preferred] + list(range(preferred + 1, preferred + 20)):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -712,7 +724,6 @@ def _pick_port(preferred):
 if __name__ == "__main__":
     line = "─" * 60
 
-    # Railway sets $PORT — use it directly. Local dev falls back to auto-pick.
     if os.environ.get("PORT"):
         chosen_port = int(os.environ["PORT"])
     else:
